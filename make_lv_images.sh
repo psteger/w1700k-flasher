@@ -89,7 +89,8 @@ echo
 echo "== Staged in $DEST =="
 ls -l "$DEST"
 echo
-echo "Pin these in send_w1700k_chainloader.sh (the lv case):"
-echo "  SET_SHA256=\"$(sha256sum "$DEST/$MU_NAME" | cut -d' ' -f1)\""
-echo "  SET_RECOVERY_SHA256=\"$(sha256sum "$DEST/$REC_NAME" | cut -d' ' -f1)\""
-echo "  SET_SYSUPGRADE_SHA256=\"$(sha256sum "$DEST/$SYSUP_NAME" | cut -d' ' -f1)\""
+echo "send_w1700k_chainloader.sh (IMAGES=lv) reads these from $DEST/SHA256SUMS"
+echo "automatically; no editing needed. The values, for reference / a release:"
+echo "  chainloader: $(sha256sum "$DEST/$MU_NAME" | cut -d' ' -f1)"
+echo "  recovery:    $(sha256sum "$DEST/$REC_NAME" | cut -d' ' -f1)"
+echo "  sysupgrade:  $(sha256sum "$DEST/$SYSUP_NAME" | cut -d' ' -f1)"

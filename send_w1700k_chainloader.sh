@@ -88,21 +88,35 @@ HOST_ADDR="192.168.1.254/24"
 ROUTER_IP="192.168.1.1"
 TFTP_NAME="openwrt-airoha-an7581-gemtek_w1700k-ubi-initramfs-recovery.itb"
 
+# SHA-256 for a file (by basename) from a sha256sum manifest; empty if the
+# manifest or the entry is absent. Always succeeds (keeps set -e happy).
+sha_from_manifest() {  # manifest, basename
+    [ -f "$1" ] || return 0
+    awk -v f="$2" '$2 == f || $2 == "*" f { print $1; exit }' "$1" || true
+}
+
 IMAGES="${IMAGES:-lv}"
 case "$IMAGES" in
     lv)
         SET_LABEL="the local W25N04LV build"
-        DEFAULT_IMAGE="$SCRIPT_DIR/images/lv/w1700k-lv-chainloader.multiupgrade.bin"
+        LV_DIR="$SCRIPT_DIR/images/lv"
+        LV_MANIFEST="$LV_DIR/SHA256SUMS"
+        DEFAULT_IMAGE="$LV_DIR/w1700k-lv-chainloader.multiupgrade.bin"
         URL=""            # built locally: ./make_lv_images.sh
-        # Pinned from images/lv/SHA256SUMS of the 2026-12-21 build (r0-961cce7,
-        # U-Boot 2026.07, Linux 6.18.60). Update both after a rebuild.
-        SET_SHA256="36c3c0a444b98de5479deb2db10c4a7ade1b031bdf8e9d5e8ca8223659eef1b3"
-        DEFAULT_RECOVERY="$SCRIPT_DIR/images/lv/$TFTP_NAME"
+        DEFAULT_RECOVERY="$LV_DIR/$TFTP_NAME"
         RECOVERY_URL=""
-        SET_RECOVERY_SHA256="8bd51deb1015d60d13b95def0cff20743d42104b39287685c246346afbcdd3a1"
-        DEFAULT_SYSUPGRADE="$SCRIPT_DIR/images/lv/openwrt-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb"
-        SET_SYSUPGRADE_SHA256="82b38583814890c0edcfe5f07f8de835c25d90a1fdc22f410b9987642abd3e68"
-        SET_REVISION="$(sed -n 's/^revision=//p' "$SCRIPT_DIR/images/lv/w1700k-boot.info" 2>/dev/null || true)"
+        DEFAULT_SYSUPGRADE="$LV_DIR/openwrt-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb"
+        # SHA-256s are read from images/lv/SHA256SUMS when present, so a locally
+        # built set (make_lv_images.sh writes that manifest beside the images)
+        # verifies against its own hashes with no editing here. The fallbacks are
+        # the 2026-12-21 build (r0-961cce7, U-Boot 2026.07, Linux 6.18.60).
+        SET_SHA256="$(sha_from_manifest "$LV_MANIFEST" "$(basename "$DEFAULT_IMAGE")")"
+        SET_SHA256="${SET_SHA256:-36c3c0a444b98de5479deb2db10c4a7ade1b031bdf8e9d5e8ca8223659eef1b3}"
+        SET_RECOVERY_SHA256="$(sha_from_manifest "$LV_MANIFEST" "$TFTP_NAME")"
+        SET_RECOVERY_SHA256="${SET_RECOVERY_SHA256:-8bd51deb1015d60d13b95def0cff20743d42104b39287685c246346afbcdd3a1}"
+        SET_SYSUPGRADE_SHA256="$(sha_from_manifest "$LV_MANIFEST" "$(basename "$DEFAULT_SYSUPGRADE")")"
+        SET_SYSUPGRADE_SHA256="${SET_SYSUPGRADE_SHA256:-82b38583814890c0edcfe5f07f8de835c25d90a1fdc22f410b9987642abd3e68}"
+        SET_REVISION="$(sed -n 's/^revision=//p' "$LV_DIR/w1700k-boot.info" 2>/dev/null || true)"
         ;;
     release)
         SET_LABEL="the smazurov release"
