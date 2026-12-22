@@ -50,13 +50,14 @@
 #   IMAGE            Chainloader image (default: the selected IMAGES set's)
 #
 # Image sets (IMAGES=...):
-#   lv       Default when images/lv/ exists. A local build of smazurov/w1700k-boot 2026.11.12-069ef6f
+#   lv       Default. A build of smazurov/w1700k-boot 2026.11.12-069ef6f
 #            plus W25N04LV support (openwrt/openwrt#25532), so one chainloader
 #            and recovery image serve both W25N04KV and W25N04LV units. Files
-#            in images/lv/ next to this script; make them with
-#            ./make_lv_images.sh. Self-built; installed and checked on a
+#            in images/lv/ next to this script if you made your own with
+#            ./make_lv_images.sh. Otherwise the newest published set is
+#            downloaded to images/lv-<date>/ unless already there. Self-built; installed and checked on a
 #            W25N04LV unit on 2026-12-21.
-#   release  Default otherwise.
+#   release  Default when there is no lv set, neither local nor published.
 #            The published smazurov release (W25N04KV only), downloaded when
 #            absent: chainloader to /tmp/smazurov-chainloader.multiupgrade.bin,
 #            recovery image next to this script.
@@ -64,7 +65,7 @@
 # Both images must match their set's pinned SHA-256 before anything is sent.
 #
 # Environment:
-#   IMAGES           Image set: lv or release (default: lv if images/lv/ exists)
+#   IMAGES           Image set: lv or release (default: see above)
 #   IFACE            Wired interface (default: eth0)
 #   TIME             Broadcast duration (default: 3m)
 #   SHA256           Expected chainloader SHA-256 (default: the set's).
@@ -100,28 +101,85 @@ sha_from_manifest() {  # manifest, basename
     awk -v f="$2" '$2 == f || $2 == "*" f { print $1; exit }' "$1" || true
 }
 
-if [ -z "${IMAGES:-}" ]; then
-    if [ -d "$SCRIPT_DIR/images/lv" ]; then
+LV_REPO="psteger/w1700k-flasher"    # where the lv set is published
+LV_DIR="$SCRIPT_DIR/images/lv"      # a set you built yourself; never downloaded to
+LV_URL=""                           # set when the published set is used
+
+# Select the newest published lv set: release tags look like lv-2026.12.21, and
+# each has its own folder, images/<tag>/. Its SHA256SUMS is fetched every time,
+# so images are downloaded only when they are missing or have changed. Without an
+# answer from GitHub, the newest set downloaded before is used. Returns 1 when
+# nothing is published, 2 when GitHub cannot be asked, and nothing is on disk.
+find_lv_release() {
+    local reply status tag dir cached="" f
+    for dir in "$SCRIPT_DIR"/images/lv-*; do
+        [ ! -s "$dir/SHA256SUMS" ] || cached="$dir"
+    done
+    reply="$(curl -sL --proto '=https' --max-time 30 -w '\n%{http_code}\n' \
+        "https://api.github.com/repos/$LV_REPO/releases?per_page=100" 2>/dev/null || true)"
+    status="$(printf '%s\n' "$reply" | tail -n 1)"
+    tag="$(printf '%s\n' "$reply" | grep -oE '"tag_name": *"lv-[0-9][0-9.]*"' |
+        grep -oE 'lv-[0-9.]+' | LC_ALL=C sort | tail -n 1 || true)"
+    if [ "$status" = 200 ] && [ -n "$tag" ]; then
+        LV_DIR="$SCRIPT_DIR/images/$tag"
+        LV_URL="https://github.com/$LV_REPO/releases/download/$tag"
+        mkdir -p "$LV_DIR"
+        for f in w1700k-boot.info SHA256SUMS; do
+            curl -fsSL --proto '=https' --max-time 60 -o "$LV_DIR/$f.new" "$LV_URL/$f" || { status=0; break; }
+        done
+        if [ "$status" = 200 ]; then
+            mv -f "$LV_DIR/w1700k-boot.info.new" "$LV_DIR/w1700k-boot.info"
+            mv -f "$LV_DIR/SHA256SUMS.new" "$LV_DIR/SHA256SUMS"
+            echo "Newest published lv images: $tag"
+            return 0
+        fi
+    fi
+    if [ -n "$cached" ]; then
+        LV_DIR="$cached"
+        LV_URL="https://github.com/$LV_REPO/releases/download/$(basename "$cached")"
+        echo "Note: could not check for newer lv images; using $(basename "$cached"), downloaded before."
+        return 0
+    fi
+    case "$status" in 200|404) return 1 ;; *) return 2 ;; esac
+}
+
+IMAGES="${IMAGES:-}"
+case " $* " in *" -h "*|*" --help "*) IMAGES=release ;; esac    # no need to go online
+if [ -d "$LV_DIR" ]; then
+    IMAGES="${IMAGES:-lv}"
+elif [ -z "$IMAGES" ] || [ "$IMAGES" = lv ]; then
+    found=0
+    find_lv_release || found=$?
+    if [ "$found" -eq 0 ]; then
         IMAGES=lv
-    else
+    elif [ "$found" -eq 1 ] && [ -z "$IMAGES" ]; then
+        # Only a clear "not there" selects the other firmware, never a network error.
         IMAGES=release
-        echo "Note: no images/lv folder, so using smazurov's published release. It supports"
-        echo "      only W25N04KV units until W25N04LV support is released there."
+        echo "Note: no images/lv folder, and the lv images are not published yet, so using"
+        echo "      smazurov's release. It supports only W25N04KV units."
+    elif [ "$found" -eq 1 ]; then
+        echo "Error: no images/lv folder, and no lv images are published. Build them with" >&2
+        echo "       ./make_lv_images.sh, or use IMAGES=release (W25N04KV units only)." >&2
+        exit 1
+    else
+        echo "Error: no images/lv folder, and GitHub could not be asked for the lv images." >&2
+        echo "       Check the internet connection and that curl is installed, or choose" >&2
+        echo "       smazurov's W25N04KV-only set with IMAGES=release." >&2
+        exit 1
     fi
 fi
 case "$IMAGES" in
     lv)
-        SET_LABEL="the local W25N04LV build"
-        LV_DIR="$SCRIPT_DIR/images/lv"
+        SET_LABEL="the W25N04LV build"
         LV_MANIFEST="$LV_DIR/SHA256SUMS"
         DEFAULT_IMAGE="$LV_DIR/w1700k-lv-chainloader.multiupgrade.bin"
-        URL=""            # built locally: ./make_lv_images.sh
+        URL="${LV_URL:+$LV_URL/$(basename "$DEFAULT_IMAGE")}"
         DEFAULT_RECOVERY="$LV_DIR/$TFTP_NAME"
-        RECOVERY_URL=""
+        RECOVERY_URL="${LV_URL:+$LV_URL/$TFTP_NAME}"
         DEFAULT_SYSUPGRADE="$LV_DIR/openwrt-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb"
-        # SHA-256s are read from images/lv/SHA256SUMS when present, so a locally
-        # built set (make_lv_images.sh writes that manifest beside the images)
-        # verifies against its own hashes with no editing here. The fallbacks are
+        SYSUPGRADE_URL="${LV_URL:+$LV_URL/$(basename "$DEFAULT_SYSUPGRADE")}"
+        # SHA-256s are read from the SHA256SUMS beside the images, both for a
+        # published set and for one from make_lv_images.sh. The fallbacks are
         # the 2026-12-21 build (r0-961cce7, U-Boot 2026.07, Linux 6.18.60).
         SET_SHA256="$(sha_from_manifest "$LV_MANIFEST" "$(basename "$DEFAULT_IMAGE")")"
         SET_SHA256="${SET_SHA256:-36c3c0a444b98de5479deb2db10c4a7ade1b031bdf8e9d5e8ca8223659eef1b3}"
@@ -142,6 +200,7 @@ case "$IMAGES" in
         SET_RECOVERY_SHA256="881949b01f00d2ddfeb2e2633bbb19aba7be86d344edb831d3ec06b6e07df41a"
         # The release ships no sysupgrade image: give SYSUPGRADE for --install.
         DEFAULT_SYSUPGRADE=""
+        SYSUPGRADE_URL=""
         SET_SYSUPGRADE_SHA256=""
         SET_REVISION=""
         ;;
@@ -177,6 +236,7 @@ fetch_verified() {
     echo "Downloading:"
     echo "  $url"
     echo "  -> $dest"
+    mkdir -p "$(dirname "$dest")"
     partial="$(mktemp "$dest.XXXXXX")"
     if ! curl -fL --proto '=https' --retry 3 --output "$partial" "$url"; then
         rm -f "$partial"
@@ -189,16 +249,19 @@ fetch_verified() {
     mv -f "$partial" "$dest"
 }
 
-# Get a missing default file: download it for the release set; the lv set is
-# built locally and cannot be downloaded.
-fetch_default() {
-    if [ -n "$1" ]; then
-        fetch_verified "$@"
-    else
-        die "missing $2
-       The lv images are built locally. Run: $SCRIPT_DIR/make_lv_images.sh
-       Or use the published W25N04KV-only release: IMAGES=release $0 ..."
+# Get a default file unless it is already there with the expected SHA-256. An
+# outdated one is replaced only after the new one has been downloaded and checked.
+# A set you built yourself (no URL) is never touched.
+ensure_file() {  # url, file, expected SHA-256
+    if [ -f "$2" ]; then
+        [ -n "$1" ] && [ -n "$3" ] || return 0
+        [ "$(sha256_of "$2")" != "$(printf '%s' "$3" | tr '[:upper:]' '[:lower:]')" ] || return 0
+        echo "$(basename "$2") is not the current version; getting the new one."
     fi
+    [ -n "$1" ] || die "missing $2
+       Your own images/lv folder is incomplete. Run ./make_lv_images.sh again, or
+       rename the folder to use the published images."
+    fetch_verified "$@"
 }
 
 CHECK_ONLY=0
@@ -284,7 +347,7 @@ if [ "$TFTP" -eq 1 ] || [ "$VERIFY" -eq 1 ]; then
     # Download only the default recovery image, never to a path the user named.
     if [ -z "$TFTP_FILE" ]; then
         TFTP_FILE="$DEFAULT_RECOVERY"
-        [ -f "$TFTP_FILE" ] || fetch_default "$RECOVERY_URL" "$TFTP_FILE" "$RECOVERY_SHA256"
+        ensure_file "$RECOVERY_URL" "$TFTP_FILE" "$RECOVERY_SHA256"
     fi
     [ -f "$TFTP_FILE" ] || die "recovery image not found: $TFTP_FILE"
     [ -s "$TFTP_FILE" ] || die "recovery image is empty: $TFTP_FILE"
@@ -322,6 +385,9 @@ fi
 if [ "$INSTALL" -eq 1 ]; then
     [ -n "$SYSUPGRADE_FILE" ] || die "the $IMAGES set has no sysupgrade image.
        Give one: SYSUPGRADE=<file.itb> SYSUPGRADE_SHA256=<its hash> $0 --install"
+    if [ -z "${SYSUPGRADE:-}" ]; then
+        ensure_file "$SYSUPGRADE_URL" "$SYSUPGRADE_FILE" "$SYSUPGRADE_SHA256"
+    fi
     [ -f "$SYSUPGRADE_FILE" ] || die "sysupgrade image not found: $SYSUPGRADE_FILE"
     echo "== Sysupgrade image =="
     SYSUPGRADE_ACTUAL="$(sha256_of "$SYSUPGRADE_FILE")"
@@ -347,7 +413,7 @@ if [ "$SEND" -eq 1 ]; then
     # Download only the default image, never to a path the user named.
     if [ -z "$IMAGE" ]; then
         IMAGE="$DEFAULT_IMAGE"
-        [ -f "$IMAGE" ] || fetch_default "$URL" "$IMAGE" "$SHA256"
+        ensure_file "$URL" "$IMAGE" "$SHA256"
     fi
     [ -f "$IMAGE" ] || die "image not found: $IMAGE"
     [ -s "$IMAGE" ] || die "image is empty: $IMAGE"

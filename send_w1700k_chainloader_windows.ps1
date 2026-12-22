@@ -43,8 +43,9 @@ Only check an installed unit at 192.168.1.1. Read-only.
 .PARAMETER Interface
 Name of the Ethernet adapter (default: the only connected one).
 .PARAMETER ImageSet
-lv (files in images\lv\, with SHA256SUMS) or release (W25N04KV only, downloaded).
-Default: lv if images\lv\ exists, otherwise release.
+lv (your own build in images\lv\, or else the newest published set, downloaded to
+images\lv-<date>\ unless already there) or release (smazurov's, W25N04KV only).
+Default: lv, or release if there is no lv set at all.
 .PARAMETER Sha256
 Expected hash of the chainloader image. Give this, RecoverySha256 or
 SysupgradeSha256 with your own file. An empty string skips the check.
@@ -82,6 +83,7 @@ $ProgressPreference = 'SilentlyContinue'    # makes 5.1 downloads usable
 $HostIp = '192.168.1.254'
 $RouterIp = '192.168.1.1'
 $TftpName = 'openwrt-airoha-an7581-gemtek_w1700k-ubi-initramfs-recovery.itb'
+$LvRepo = 'psteger/w1700k-flasher'    # where the lv set is published
 $FirewallRule = 'w1700k-flasher-tftp'
 $RescueHostname = 'w1700k-rescue'
 $VendorSize = 6291456
@@ -112,23 +114,68 @@ function Get-Sha([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SH
 
 # ------------------------------------------------------------------ images ---
 
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+# Select the newest published lv set: release tags look like lv-2026.12.21, and
+# each has its own folder, images\<tag>\. Its SHA256SUMS is fetched every time,
+# so images are downloaded only when they are missing or have changed. Without an
+# answer from GitHub, the newest set downloaded before is used. Returns the tag,
+# '' when nothing is published, or $null when GitHub cannot be asked.
+function Find-LvRelease {
+    $root = Join-Path $PSScriptRoot 'images'
+    $tag = $null
+    try {
+        $reply = Invoke-WebRequest -Uri "https://api.github.com/repos/$LvRepo/releases?per_page=100" -UseBasicParsing -TimeoutSec 30
+        $tags = @([regex]::Matches($reply.Content, '"tag_name": *"(lv-[0-9][0-9.]*)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
+        $tag = ''
+        if ($tags.Count) { $tag = $tags[-1] }
+    } catch {
+        $response = $_.Exception.PSObject.Properties['Response']
+        if ($response -and $response.Value -and [int]$response.Value.StatusCode -eq 404) { $tag = '' }
+    }
+    if ($tag) {
+        try {
+            $folder = Join-Path $root $tag
+            New-Item -ItemType Directory -Force -Path $folder | Out-Null
+            $names = 'w1700k-boot.info', 'SHA256SUMS'
+            foreach ($name in $names) {
+                Invoke-WebRequest -Uri "https://github.com/$LvRepo/releases/download/$tag/$name" -OutFile (Join-Path $folder "$name.new") -UseBasicParsing -TimeoutSec 60
+            }
+            foreach ($name in $names) { Move-Item -Force -LiteralPath (Join-Path $folder "$name.new") -Destination (Join-Path $folder $name) }
+            Write-Host "Newest published lv images: $tag"
+            return $tag
+        } catch { $tag = $null }
+    }
+    $cached = @(Get-ChildItem -Path (Join-Path $root 'lv-*') -Directory -ErrorAction SilentlyContinue |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'SHA256SUMS') } | Sort-Object Name)
+    if ($cached.Count) {
+        Write-Host "Note: could not check for newer lv images; using $($cached[-1].Name), downloaded before."
+        return $cached[-1].Name
+    }
+    return $tag
+}
+
+# Get a default file unless it is already there with the expected SHA-256. An
+# outdated one is replaced only after the new one has been downloaded and checked.
+# A set you built yourself (no URL) is never touched.
 function Get-DefaultFile([string]$Url, [string]$Path, [string]$Expected) {
-    if (Test-Path -LiteralPath $Path) { return }
+    if (Test-Path -LiteralPath $Path) {
+        if (-not $Url -or -not $Expected -or (Get-Sha $Path) -eq $Expected) { return }
+        Write-Host "$(Split-Path $Path -Leaf) is not the current version; getting the new one."
+    }
     if (-not $Url) {
         throw "missing $Path
-       The lv images are not downloadable. Copy the images\lv folder, including
-       SHA256SUMS, from the machine that built them (make_lv_images.sh).
-       Or use the published W25N04KV-only release: -ImageSet release"
+       Your own images\lv folder is incomplete. Copy the missing file into it, or
+       rename the folder to use the published images."
     }
     Write-Host "Downloading $Url"
     New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $partial = "$Path.partial"
     Invoke-WebRequest -Uri $Url -OutFile $partial -UseBasicParsing
     if ($Expected -and (Get-Sha $partial) -ne $Expected) {
         throw "the download does not match SHA-256 $Expected. It was left as $partial"
     }
-    Move-Item -LiteralPath $partial -Destination $Path
+    Move-Item -Force -LiteralPath $partial -Destination $Path
 }
 
 # Check a file's hash. Expected is $null when none is known, '' to skip.
@@ -137,7 +184,7 @@ function Confirm-File([string]$Label, [string]$Path, $Expected, [string]$Paramet
     if ((Get-Item -LiteralPath $Path).Length -eq 0) { throw "$Label is empty: $Path" }
     if ($null -eq $Expected) {
         throw "no known SHA-256 for the $Label.
-       For the lv set, images\lv\SHA256SUMS must list it. Otherwise give -$Parameter."
+       For the lv set, the SHA256SUMS beside it must list it. Otherwise give -$Parameter."
     }
     Write-Host "== $Label ==`n$Path"
     $actual = Get-Sha $Path
@@ -979,21 +1026,41 @@ On a laptop, connect the charger and keep the lid open.
 "@
 
     # Image set defaults; the release digests are those in the Linux script.
-    if (-not $ImageSet) {
-        if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'images\lv') -PathType Container) {
+    $lvUrl = ''
+    $setFolder = 'lv'
+    if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'images\lv') -PathType Container) {
+        if (-not $ImageSet) { $ImageSet = 'lv' }
+    } elseif ($ImageSet -ne 'release') {
+        $tag = Find-LvRelease
+        if ($tag) {
             $ImageSet = 'lv'
+            $setFolder = $tag
+            $lvUrl = "https://github.com/$LvRepo/releases/download/$tag/"
+        } elseif ($null -eq $tag) {
+            throw "no images\lv folder, and GitHub could not be asked for the lv images.
+       Check the internet connection, or choose smazurov's W25N04KV-only set with -ImageSet release."
+        } elseif ($ImageSet) {
+            throw 'no images\lv folder, and no lv images are published. Copy an images\lv folder here,
+       or use -ImageSet release (W25N04KV units only).'
         } else {
+            # Only a clear "not there" selects the other firmware, never a network error.
             $ImageSet = 'release'
-            Write-Host "Note: no images\lv folder, so using smazurov's published release. It supports"
-            Write-Host '      only W25N04KV units until W25N04LV support is released there.'
+            Write-Host 'Note: no images\lv folder, and the lv images are not published yet, so using'
+            Write-Host "      smazurov's release. It supports only W25N04KV units."
         }
     }
-    $folder = Join-Path $PSScriptRoot "images\$ImageSet"
-    $url = ''; $recoveryUrl = ''; $defaultSysupgrade = ''; $sysupgradeSha = $null
+    if ($ImageSet -eq 'release') { $setFolder = 'release' }
+    $folder = Join-Path $PSScriptRoot "images\$setFolder"
+    $url = ''; $recoveryUrl = ''; $sysupgradeUrl = ''; $defaultSysupgrade = ''; $sysupgradeSha = $null
     if ($ImageSet -eq 'lv') {
         $manifest = Join-Path $folder 'SHA256SUMS'
         $defaultImage = Join-Path $folder 'w1700k-lv-chainloader.multiupgrade.bin'
         $defaultSysupgrade = Join-Path $folder 'openwrt-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb'
+        if ($lvUrl) {
+            $url = $lvUrl + (Split-Path $defaultImage -Leaf)
+            $recoveryUrl = $lvUrl + $TftpName
+            $sysupgradeUrl = $lvUrl + (Split-Path $defaultSysupgrade -Leaf)
+        }
         $imageSha = Get-ManifestSha $manifest (Split-Path $defaultImage -Leaf)
         $recoverySha = Get-ManifestSha $manifest $TftpName
         $sysupgradeSha = Get-ManifestSha $manifest (Split-Path $defaultSysupgrade -Leaf)
@@ -1027,7 +1094,10 @@ On a laptop, connect the charger and keep the lid open.
         $recoveryBytes = [IO.File]::ReadAllBytes($RecoveryImage)
     }
     if ($Install) {
-        if (-not $SysupgradeImage) { $SysupgradeImage = $defaultSysupgrade }
+        if (-not $SysupgradeImage -and $defaultSysupgrade) {
+            $SysupgradeImage = $defaultSysupgrade
+            Get-DefaultFile $sysupgradeUrl $SysupgradeImage $sysupgradeSha
+        }
         if (-not $SysupgradeImage) { throw "the $ImageSet set has no sysupgrade image. Give -SysupgradeImage and -SysupgradeSha256." }
         if (-not (Test-Path -LiteralPath $SysupgradeImage)) { throw "Sysupgrade image not found: $SysupgradeImage" }
         $SysupgradeImage = (Resolve-Path -LiteralPath $SysupgradeImage).ProviderPath
