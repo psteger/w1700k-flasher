@@ -1,0 +1,19 @@
+# Firmware images: downloaded from a release or built locally, never committed.
+images/
+*.itb
+*.bin
+
+# Per-unit data produced at flash time (serials, MACs, factory dumps) — never commit.
+backups/
+vendor-mtd*.bin
+w1700k-mtd*-vendor.bin
+
+# Script backups / scratch.
+*.orig
+*.bak
+*.before-install
+*.release-only
+
+# Python.
+__pycache__/
+*.pyc

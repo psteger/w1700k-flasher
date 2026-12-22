@@ -1,0 +1,136 @@
+# w1700k-flasher
+
+Install OpenWrt on a stock **Gemtek / Quantum Fiber W1700K** (Airoha AN7581, Wi-Fi 7)
+over Ethernet, **without taking your workstation off Wi-Fi**.
+
+The flasher broadcasts a chainloader to the router over `eth0`, serves it a recovery
+image by TFTP, then (optionally) drives the whole install from the recovery system:
+NAND check, vendor backup, recovery-volume write, `sysupgrade`, and a final verify of
+the MACs, Wi-Fi bands and factory data.
+
+> **Status.** The broadcast → TFTP → recovery-volume-write → sysupgrade path is proven
+> on real hardware (a W25N04LV unit, 2026-12-21). The automated post-flash SSH stages
+> (`--install` / `--verify` talking to the router) are exercised against a simulated
+> router; the first real-hardware run of those stages should be watched, not left alone.
+
+## How it stays off your Wi-Fi
+
+`eth0` is moved into a network namespace (`w1700k`) with address `192.168.1.254/24` and a
+TFTP-only dnsmasq. The router comes up at `192.168.1.1`. Your Wi-Fi and its internet are
+untouched, even though the router shares the `192.168.1.x` range. All SSH to the router
+goes through the namespace (`./w1700k_ssh.sh`). On exit the namespace is torn down and
+`eth0` is handed back to NetworkManager.
+
+## Requirements
+
+- Linux with `sudo`, `ip netns`, and NetworkManager managing `eth0`
+- `python3`, `ssh`, `curl`, `cmp` (coreutils)
+- An Ethernet cable from your machine's `eth0` to the router's LAN
+- The **MultiUpgrade sender** — a separate project,
+  [shortcake-fighter/multiupgrade](https://github.com/shortcake-fighter/multiupgrade).
+  Clone it and point the flasher at it:
+  ```sh
+  git clone https://github.com/shortcake-fighter/multiupgrade
+  export MULTIUPGRADE_DIR=$PWD/multiupgrade
+  ```
+  (It is not bundled here: it carries no license of its own to redistribute under.)
+- For building your own LV images only: `podman`
+
+## ⚠️ Know your NAND first
+
+Two NAND chips ship in these units and they need different firmware:
+
+- **W25N04KV** — supported by official OpenWrt snapshots. Use the `release` image set.
+- **W25N04LV** — **not** in official images yet. You must use the `lv` set, or the router
+  will not find its flash. The flasher checks the chip in the recovery system before it
+  writes anything and stops on a mismatch.
+
+If you flash the wrong set you can still recover over UART.
+
+## Image sets
+
+| Set | NAND | Where images come from |
+|---|---|---|
+| `release` (default) | W25N04KV | Downloaded from [smazurov/w1700k-boot releases](https://github.com/smazurov/w1700k-boot/releases), SHA-256 pinned in the script. `--install` needs you to supply a `sysupgrade` image. |
+| `lv` | W25N04LV | `images/lv/`. Build them with `make_lv_images.sh`, or drop a published LV release there. All hashes pinned in the script. |
+
+Select with `IMAGES=lv ./send_w1700k_chainloader.sh …` (default is `release`).
+
+Firmware images are **not** committed to this repo (see `.gitignore`); they are downloaded
+or built into `images/`.
+
+## Usage
+
+```sh
+# Dry run: validate the chosen image set, no packets sent
+IMAGES=lv ./send_w1700k_chainloader.sh --check --tftp
+
+# Whole unit, start to finish (broadcast, TFTP, install, verify)
+IMAGES=lv ./send_w1700k_chainloader.sh --install
+
+# Just broadcast + serve TFTP (you drive the recovery system by hand)
+IMAGES=lv ./send_w1700k_chainloader.sh --tftp
+
+# Chainloader already sent, resume the install from the recovery system
+IMAGES=lv ./send_w1700k_chainloader.sh --tftp-only --install
+
+# Re-run only the post-install verification (needs the namespace up)
+IMAGES=lv ./send_w1700k_chainloader.sh --verify
+
+# Open a shell / run a command on the router through the namespace
+./w1700k_ssh.sh
+./w1700k_ssh.sh 'cat /proc/mtd'
+```
+
+Add `--yes` to `--install` to skip the typed confirmation before flash writes
+(only with a controlling terminal).
+
+For the `release` set, `--install` needs a firmware image you provide:
+
+```sh
+SYSUPGRADE=path/to-sysupgrade.itb SYSUPGRADE_SHA256=<sha256> \
+  ./send_w1700k_chainloader.sh --install
+```
+
+## After the install
+
+The script prints the exact commands. In short:
+
+1. Set a root password: `./w1700k_ssh.sh` then `passwd`.
+2. Move the router off `192.168.1.x` so it stops clashing with your Wi-Fi:
+   `./w1700k_ssh.sh 'uci set network.lan.ipaddr=192.168.2.1/24 && uci -q delete network.lan.netmask; uci commit network && (sleep 2; /etc/init.d/network restart) >/dev/null 2>&1 &'`
+3. Plug the router's WAN into your network for internet (and to set its clock).
+
+## Files
+
+| File | Role |
+|---|---|
+| `send_w1700k_chainloader.sh` | Main flasher: broadcast, TFTP, namespace, install/verify orchestration |
+| `w1700k_postflash.sh` | Sourced library: the post-flash stages (checks, backup, write, sysupgrade, verify) |
+| `w1700k_checks.py` | Validates the vendor partition and the rebuilt factory volume |
+| `w1700k_ssh.sh` | SSH to the router through the namespace |
+| `make_lv_images.sh` | Maintainer tool: build + stage the W25N04LV image set (needs the build tree, see below) |
+
+## Building your own LV images
+
+The LV firmware is built from [smazurov/w1700k-boot](https://github.com/smazurov/w1700k-boot)
+(its `./build.sh`) with the W25N04LV patches applied. Once built, point the staging tool at
+the two source trees:
+
+```sh
+W1700K_BOOT_DIR=/path/to/w1700k-boot \
+MULTIUPGRADE_DIR=/path/to/multiupgrade \
+  ./make_lv_images.sh
+```
+
+It wraps the chainloader for MultiUpgrade in a throwaway Podman container and writes the
+`lv` set into `images/lv/`, printing the SHA-256 values to pin in the flasher.
+
+> The W25N04LV support is being offered upstream to smazurov/w1700k-boot. Until it lands
+> there (and a release carries the LV images), build them yourself with the step above.
+
+## License
+
+GPL-2.0-only. See `LICENSE`. This tooling drives and distributes OpenWrt-derived firmware;
+the chainloader, recovery and sysupgrade images are built from OpenWrt and
+smazurov/w1700k-boot and carry their own licenses.
