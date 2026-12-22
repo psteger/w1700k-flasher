@@ -10,7 +10,7 @@
 #
 # Usage:
 #   ./send_w1700k_chainloader.sh [--check] [--tftp [FILE.itb] | --tftp-only [FILE.itb]]
-#                                [--install [--yes]] [IMAGE]
+#                                [--install [--yes] [--finish]] [IMAGE]
 #   ./send_w1700k_chainloader.sh --verify
 #
 #   Whole unit, start to finish:   ./send_w1700k_chainloader.sh --install
@@ -41,6 +41,10 @@
 #                    SYSUPGRADE is given.
 #                    To resume (chainloader already sent): --tftp-only --install
 #   --yes            Install without asking (needed when stdin is not a terminal).
+#   --finish         After a successful --install, move the router off 192.168.1.x
+#                    (to 192.168.2.1) automatically and tear down, leaving only the
+#                    root password for you to set. Pair with --yes for an
+#                    unattended run.
 #   --verify         Stage 4 only, read-only, against a unit reachable through
 #                    a namespace that a running --tftp/--install still holds.
 #   IMAGE            Chainloader image (default: the selected IMAGES set's)
@@ -193,6 +197,7 @@ SEND=1
 TFTP=0
 INSTALL=0
 ASSUME_YES=0
+FINISH=0
 VERIFY=0
 TFTP_FILE=""
 IMAGE=""
@@ -216,6 +221,7 @@ while [ $# -gt 0 ]; do
             ;;
         --install) INSTALL=1 ;;
         --yes) ASSUME_YES=1 ;;
+        --finish) FINISH=1 ;;
         --verify) VERIFY=1 ;;
         -h|--help) usage; exit 0 ;;
         -*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -237,6 +243,7 @@ if [ "$VERIFY" -eq 1 ]; then
 fi
 [ "$INSTALL" -eq 1 ] && TFTP=1
 [ "$ASSUME_YES" -eq 0 ] || [ "$INSTALL" -eq 1 ] || die "--yes only goes with --install"
+[ "$FINISH" -eq 0 ] || [ "$INSTALL" -eq 1 ] || die "--finish only goes with --install"
 for var in WAIT_RECOVERY WAIT_REBOOT; do
     [[ "${!var}" =~ ^[0-9]+[smh]?$ ]] || die "$var must be a duration like 90s, 20m or 1h"
 done
@@ -506,11 +513,28 @@ after_tftp() {
     echo
     if [ "$rc" -eq 0 ]; then
         echo "== Done: OpenWrt is installed and checked =="
-        echo "Next steps (the router is still 192.168.1.1, reachable only through"
-        echo "the $NETNS namespace until you press Ctrl-C):"
+        local move='uci set network.lan.ipaddr=192.168.2.1/24 && uci -q delete network.lan.netmask; uci commit network && (sleep 2; /etc/init.d/network restart) >/dev/null 2>&1 &'
+        if [ "$FINISH" -eq 1 ]; then
+            echo "Applying the move off 192.168.1.x (to 192.168.2.1) over SSH..."
+            if rsh "$move"; then
+                echo "  ok    the router is switching to 192.168.2.1"
+            else
+                echo "  !!    could not apply it over SSH; once $IFACE has a 192.168.2.x" >&2
+                echo "        lease, do it by hand: ssh root@192.168.2.1 '$move'" >&2
+            fi
+            echo
+            echo "Install finished. Tearing down the namespace and giving $IFACE back."
+            echo "Still to do (only this): set a root password. Once $IFACE gets a"
+            echo "192.168.2.x lease, run:  ssh root@192.168.2.1   then: passwd"
+            echo "Then open http://192.168.2.1"
+            return 0
+        fi
+        echo "The install is finished. The router is still at 192.168.1.1, reachable only"
+        echo "through the $NETNS namespace, until you press Ctrl-C to clean up. Before that:"
         echo "  1. Set a root password:     ./w1700k_ssh.sh   then: passwd"
-        echo "  2. Move it off 192.168.1.x: ./w1700k_ssh.sh 'uci set network.lan.ipaddr=192.168.2.1/24 && uci -q delete network.lan.netmask; uci commit network && (sleep 2; /etc/init.d/network restart) >/dev/null 2>&1 &'"
-        echo "  3. Press Ctrl-C here, then use http://192.168.2.1"
+        echo "  2. Move it off 192.168.1.x: ./w1700k_ssh.sh '$move'"
+        echo "  3. Press Ctrl-C here (stops serving, returns $IFACE), then use http://192.168.2.1"
+        echo "     Or re-run with --finish to do step 2 and the teardown for you."
     else
         echo "== Stopped: see FAIL above =="
         echo "Nothing after the failed step was written. The namespace stays up, so you"
@@ -572,8 +596,9 @@ echo "== Live broadcast =="
 echo "Images: $SET_LABEL (IMAGES=$IMAGES)"
 echo "Interface: $IFACE   Duration: $TIME   Wi-Fi: unchanged"
 echo "Steps you will follow while this script runs:"
-echo "  [step 1] Script starts the sender. Power-cycle the W1700K now."
-echo "           Unplug power, wait 2 seconds, plug it back in."
+echo "  [step 1] Unplug the W1700K now. When you press Enter below the broadcast"
+echo "           starts; plug it back in right after, so it boots into the"
+echo "           broadcast and receives the chainloader."
 echo "  [step 2] Keep power and Ethernet connected. Wait for the sender to stop."
 if [ "$TFTP" -eq 1 ]; then
     echo "  [step 3] The script starts the TFTP server. Then power-cycle the W1700K again."
@@ -588,7 +613,7 @@ else
 fi
 echo
 if [ -t 0 ]; then
-    read -r -p "Press Enter to start (Ctrl-C to cancel)... "
+    read -r -p "Unplug the W1700K, then press Enter to start the broadcast (Ctrl-C to cancel)... "
 fi
 
 "${AS_ROOT[@]}" python3 "$SENDER" "${SENDER_ARGS[@]}" --interface "$IFACE" --time "$TIME" &
@@ -605,7 +630,7 @@ trap 'INTERRUPTED=1; SIGNALLED=1; signal TERM "$SENDER_PID"' INT TERM
     while sleep 15; do
         now=$((SECONDS - start))
         if [ "$now" -lt 45 ]; then
-            printf '\n[step 1] %02d:%02d elapsed. Power-cycle the W1700K now if you have not done it yet.\n' $((now / 60)) $((now % 60))
+            printf '\n[step 1] %02d:%02d elapsed. If the W1700K is still off, plug it back in now.\n' $((now / 60)) $((now % 60))
         else
             printf '\n[step 2] %02d:%02d elapsed. Keep power and Ethernet connected. Wait for the sender to stop.\n' $((now / 60)) $((now % 60))
         fi
@@ -613,7 +638,7 @@ trap 'INTERRUPTED=1; SIGNALLED=1; signal TERM "$SENDER_PID"' INT TERM
 ) &
 REMINDER_PID=$!
 
-printf '\n[step 1] Sender is running. Power-cycle the W1700K now: unplug power, wait 2 seconds, plug it back in.\n'
+printf '\n[step 1] Broadcast running. Plug the W1700K back in now (power it on) so it boots into the broadcast and receives the chainloader.\n'
 
 # A trapped signal interrupts wait; wait again for the sender's real status.
 while :; do
@@ -645,6 +670,9 @@ echo "[step 3] Sender stopped. Power-cycle the W1700K now: unplug power, wait 2 
 if [ "$INSTALL" -eq 1 ]; then
     echo "[step 4] The script takes it from here: it waits for the recovery system"
     echo "         (LED blinking blue), checks it, and asks before installing."
+    if [ -t 0 ]; then
+        read -r -p "Press Enter once the W1700K is powered back on (the $WAIT_RECOVERY wait for recovery starts then)... "
+    fi
 else
     echo "[step 4] Wait about 10 minutes. The chainloader is ready when the LED is blue."
 fi
