@@ -68,6 +68,9 @@ IMAGES=lv ./send_w1700k_chainloader.sh --check --tftp
 # Whole unit, start to finish (broadcast, TFTP, install, verify)
 IMAGES=lv ./send_w1700k_chainloader.sh --install
 
+# Hands-off: also move the router to 192.168.2.1 and tear down automatically
+IMAGES=lv ./send_w1700k_chainloader.sh --install --yes --finish
+
 # Just broadcast + serve TFTP (you drive the recovery system by hand)
 IMAGES=lv ./send_w1700k_chainloader.sh --tftp
 
@@ -82,8 +85,29 @@ IMAGES=lv ./send_w1700k_chainloader.sh --verify
 ./w1700k_ssh.sh 'cat /proc/mtd'
 ```
 
-Add `--yes` to `--install` to skip the typed confirmation before flash writes
-(only with a controlling terminal).
+Flags for `--install`:
+
+- **`--yes`** — skip the typed `yes` confirmation before flash writes (needed
+  when stdin is not a terminal; the script still pauses for you to power-cycle
+  when a terminal is present).
+- **`--finish`** — after a successful install, apply the move off `192.168.1.x`
+  (to `192.168.2.1`) over SSH and tear the namespace down automatically, instead
+  of parking on "press Ctrl-C". Only the root password is left for you to set
+  (once `eth0` picks up a `192.168.2.x` lease: `ssh root@192.168.2.1`, then
+  `passwd`). Pair with `--yes` for a fully unattended run.
+
+Without `--finish`, a successful install holds the namespace open so you can run
+`./w1700k_ssh.sh` for the two manual steps below, then you press Ctrl-C to clean up.
+
+### Prompts during `--install`
+
+With a terminal, the run pauses twice for you (both are skipped under `--yes`
+with no tty, so automation still works):
+
+1. **Unplug the router, then press Enter** — pressing Enter starts the broadcast;
+   plug the router back in right after so it boots into the broadcast.
+2. After the broadcast, **power-cycle again and press Enter** — this starts the
+   wait for the recovery system, so its timer doesn't run while you're plugging in.
 
 For the `release` set, `--install` needs a firmware image you provide:
 
@@ -100,6 +124,8 @@ The script prints the exact commands. In short:
 2. Move the router off `192.168.1.x` so it stops clashing with your Wi-Fi:
    `./w1700k_ssh.sh 'uci set network.lan.ipaddr=192.168.2.1/24 && uci -q delete network.lan.netmask; uci commit network && (sleep 2; /etc/init.d/network restart) >/dev/null 2>&1 &'`
 3. Plug the router's WAN into your network for internet (and to set its clock).
+
+`--finish` does step 2 (and the teardown) for you, leaving only step 1.
 
 ## Files
 
