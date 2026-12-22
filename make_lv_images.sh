@@ -6,7 +6,7 @@
 # published release. Takes the chainloader and recovery image from a built
 # smazurov/w1700k-boot tree (its ./build.sh, with the W25N04LV patches), wraps
 # the chainloader for MultiUpgrade with multiupgrade/build_minimal.py in a
-# throwaway Podman container (clang, lld, llvm), and writes to images/lv/:
+# throwaway Docker or Podman container (clang, lld, llvm), and writes to images/lv/:
 #
 # Point it at the two source trees, which live outside this repo:
 #   W1700K_BOOT_DIR     a built smazurov/w1700k-boot checkout (default: $SCRIPT_DIR/build/w1700k-boot-lv)
@@ -36,6 +36,12 @@ SYSUP_NAME="openwrt-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb"
 MU_NAME="w1700k-lv-chainloader.multiupgrade.bin"
 WRAP_IMAGE="docker.io/library/fedora:latest"
 
+# Docker or Podman for the wrap step: ENGINE/DOCKER picks one, else docker if
+# installed, else podman. Podman needs :Z to relabel bind mounts for SELinux;
+# Docker does not. (Matches build.sh's engine handling.)
+ENGINE="${ENGINE:-${DOCKER:-$(command -v docker >/dev/null && echo docker || echo podman)}}"
+if [ "$(basename "$ENGINE")" = podman ]; then MOUNT_Z=":Z"; else MOUNT_Z=""; fi
+
 die() { echo "Error: $*" >&2; exit 1; }
 
 CHAIN="$OUT/$CHAIN_NAME"
@@ -50,7 +56,7 @@ done
 # including the W25N04LV entry in U-Boot and the kernel.
 [ -f "$INFO" ] && [ ! "$INFO" -ot "$CHAIN" ] && [ ! "$INFO" -ot "$REC" ] && [ ! "$INFO" -ot "$SYSUP" ] || \
     die "$INFO is missing or older than the images: the last build did not pass its checks"
-command -v podman >/dev/null || die "podman is needed to wrap the chainloader"
+command -v "$ENGINE" >/dev/null || die "$ENGINE is needed to wrap the chainloader (set ENGINE=docker or ENGINE=podman)"
 
 echo "== Build =="
 cat "$INFO"
@@ -61,9 +67,9 @@ trap 'rm -rf "$WORK"' EXIT
 cp "$CHAIN" "$WORK/$CHAIN_NAME"
 
 echo
-echo "== Wrapping the chainloader for MultiUpgrade (Podman, $WRAP_IMAGE) =="
-podman run --rm -q \
-    -v "$MU:/mu:ro,Z" -v "$WORK:/work:Z" -w /mu "$WRAP_IMAGE" \
+echo "== Wrapping the chainloader for MultiUpgrade ($ENGINE, $WRAP_IMAGE) =="
+"$ENGINE" run --rm -q \
+    -v "$MU:/mu:ro$MOUNT_Z" -v "$WORK:/work$MOUNT_Z" -w /mu "$WRAP_IMAGE" \
     bash -c "dnf -q -y install python3 clang lld llvm >/dev/null &&
              python3 -B build_minimal.py /work/$CHAIN_NAME -o /work/$MU_NAME"
 
