@@ -129,7 +129,7 @@ wait_for_router() {
         now=$((SECONDS - start))
         if [ "$now" -ge "$limit" ]; then
             bad "no SSH answer from $ROUTER_IP after $WAIT_RECOVERY.
-        If dnsmasq above never logged \"sent ... to $ROUTER_IP\", the chainloader did
+        If the TFTP server above never logged \"sent ... to $ROUTER_IP\", the chainloader did
         not ask for the recovery image: check the cable (yellow LAN port) and that
         the LED went through red to blue. If it did, the recovery system did not boot."
             return 1

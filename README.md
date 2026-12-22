@@ -21,7 +21,14 @@ untouched, even though the router shares the `192.168.1.x` range. All SSH to the
 goes through the namespace (`./w1700k_ssh.sh`). On exit the namespace is torn down and
 `eth0` is handed back to NetworkManager.
 
+**macOS and Windows have no such namespaces.** Their versions of the script instead ask
+you to turn Wi-Fi and any VPN off, once the images are downloaded and checked. They then
+give the Ethernet adapter the address `192.168.1.254` for the run and put its earlier
+settings back at the end. See [macOS](#macos) and [Windows](#windows).
+
 ## Requirements
+
+For Linux:
 
 - Linux with `sudo`, `ip netns`, and NetworkManager managing `eth0`
 - `python3`, `ssh`, `curl`, `cmp` (coreutils)
@@ -51,10 +58,14 @@ If you flash the wrong set you can still recover over UART.
 
 | Set | NAND | Where images come from |
 |---|---|---|
-| `release` (default) | W25N04KV | Downloaded from [smazurov/w1700k-boot releases](https://github.com/smazurov/w1700k-boot/releases), SHA-256 pinned in the script. `--install` needs you to supply a `sysupgrade` image. |
+| `release` | W25N04KV | Downloaded from [smazurov/w1700k-boot releases](https://github.com/smazurov/w1700k-boot/releases), SHA-256 pinned in the script. `--install` needs you to supply a `sysupgrade` image. |
 | `lv` | W25N04LV | `images/lv/`. Build them with `make_lv_images.sh`, or drop a published LV release there. All hashes pinned in the script. |
 
-Select with `IMAGES=lv ./send_w1700k_chainloader.sh …` (default is `release`).
+If the folder `images/lv/` exists, `lv` is the default. Otherwise it is `release`, and the
+script says so. Choose one yourself with `IMAGES=lv` or `IMAGES=release` in front of the
+command. The release is pinned by version and SHA-256, so when smazurov publishes one with
+W25N04LV support ([PR 1](https://github.com/smazurov/w1700k-boot/pull/1)), the version and
+hashes in the three scripts need updating.
 
 Firmware images are **not** committed to this repo (see `.gitignore`); they are downloaded
 or built into `images/`.
@@ -63,22 +74,22 @@ or built into `images/`.
 
 ```sh
 # Dry run: validate the chosen image set, no packets sent
-IMAGES=lv ./send_w1700k_chainloader.sh --check --tftp
+./send_w1700k_chainloader.sh --check --tftp
 
 # Whole unit, start to finish (broadcast, TFTP, install, verify)
-IMAGES=lv ./send_w1700k_chainloader.sh --install
+./send_w1700k_chainloader.sh --install
 
 # Hands-off: also move the router to 192.168.2.1 and tear down automatically
-IMAGES=lv ./send_w1700k_chainloader.sh --install --yes --finish
+./send_w1700k_chainloader.sh --install --yes --finish
 
 # Just broadcast + serve TFTP (you drive the recovery system by hand)
-IMAGES=lv ./send_w1700k_chainloader.sh --tftp
+./send_w1700k_chainloader.sh --tftp
 
 # Chainloader already sent, resume the install from the recovery system
-IMAGES=lv ./send_w1700k_chainloader.sh --tftp-only --install
+./send_w1700k_chainloader.sh --tftp-only --install
 
 # Re-run only the post-install verification (needs the namespace up)
-IMAGES=lv ./send_w1700k_chainloader.sh --verify
+./send_w1700k_chainloader.sh --verify
 
 # Open a shell / run a command on the router through the namespace
 ./w1700k_ssh.sh
@@ -116,7 +127,49 @@ SYSUPGRADE=path/to-sysupgrade.itb SYSUPGRADE_SHA256=<sha256> \
   ./send_w1700k_chainloader.sh --install
 ```
 
+## macOS
+
+> Not yet run on a real Mac. Watch the first run; start with `--check`.
+
+```sh
+export MULTIUPGRADE_DIR=/path/to/multiupgrade
+./send_w1700k_chainloader_macos.sh --check --install
+./send_w1700k_chainloader_macos.sh --install
+```
+
+It takes the same options as the Linux script, and works with the bash that macOS ships.
+It needs `python3` (`xcode-select --install`) and the MultiUpgrade sender. Do not start it
+with `sudo`; it asks for your password itself. With more than one Ethernet connection,
+choose one: `IFACE=en7`. If macOS asks to let Python accept incoming connections, or your
+terminal app find devices on the local network, choose Allow.
+
+## Windows
+
+> Not yet run on a real Windows PC or router. Watch the first run; start with `-Check`.
+
+In PowerShell opened with **Run as administrator** (Windows 10 or 11):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\send_w1700k_chainloader_windows.ps1 -Check -Install
+powershell -ExecutionPolicy Bypass -File .\send_w1700k_chainloader_windows.ps1 -Install
+```
+
+Options: `-Check -Tftp -TftpOnly -Install -Yes -Finish -Verify`, and `-ImageSet release`,
+`-Interface "Ethernet 2"` and others in place of the environment variables
+(`Get-Help .\send_w1700k_chainloader_windows.ps1 -Detailed`). It needs neither Python nor
+the MultiUpgrade sender, only the OpenSSH client that Windows includes.
+
+Windows cannot send raw Ethernet frames without a driver, so the broadcast goes out as
+ordinary UDP from `192.168.1.254` instead of `0.0.0.0`. Whether the stock bootloader
+accepts that is untested. If the router never picks up the chainloader, put a simple
+Ethernet switch between it and the PC, so the PC's link stays up while the router restarts.
+
+The files in `images/lv/` are not in the repository. To use them, copy that folder,
+including `SHA256SUMS`, to the computer you flash from.
+
 ## After the install
+
+On macOS and Windows, use the commands the script prints instead of `./w1700k_ssh.sh`.
 
 The script prints the exact commands. In short:
 
@@ -132,6 +185,9 @@ The script prints the exact commands. In short:
 | File | Role |
 |---|---|
 | `send_w1700k_chainloader.sh` | Main flasher: broadcast, TFTP, namespace, install/verify orchestration |
+| `send_w1700k_chainloader_macos.sh` | The same for macOS, with Wi-Fi off |
+| `send_w1700k_chainloader_windows.ps1` | The same for Windows, with Wi-Fi off; self-contained |
+| `w1700k_tftpd.py` | One-file TFTP server for the macOS version |
 | `w1700k_postflash.sh` | Sourced library: the post-flash stages (checks, backup, write, sysupgrade, verify) |
 | `w1700k_checks.py` | Validates the vendor partition and the rebuilt factory volume |
 | `w1700k_ssh.sh` | SSH to the router through the namespace |

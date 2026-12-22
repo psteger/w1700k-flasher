@@ -50,20 +50,21 @@
 #   IMAGE            Chainloader image (default: the selected IMAGES set's)
 #
 # Image sets (IMAGES=...):
-#   lv       Default. A local build of smazurov/w1700k-boot 2026.11.12-069ef6f
+#   lv       Default when images/lv/ exists. A local build of smazurov/w1700k-boot 2026.11.12-069ef6f
 #            plus W25N04LV support (openwrt/openwrt#25532), so one chainloader
 #            and recovery image serve both W25N04KV and W25N04LV units. Files
 #            in images/lv/ next to this script; make them with
 #            ./make_lv_images.sh. Self-built; installed and checked on a
 #            W25N04LV unit on 2026-12-21.
-#   release  The published smazurov release (W25N04KV only), downloaded when
+#   release  Default otherwise.
+#            The published smazurov release (W25N04KV only), downloaded when
 #            absent: chainloader to /tmp/smazurov-chainloader.multiupgrade.bin,
 #            recovery image next to this script.
 #
 # Both images must match their set's pinned SHA-256 before anything is sent.
 #
 # Environment:
-#   IMAGES           Image set: lv (default) or release
+#   IMAGES           Image set: lv or release (default: lv if images/lv/ exists)
 #   IFACE            Wired interface (default: eth0)
 #   TIME             Broadcast duration (default: 3m)
 #   SHA256           Expected chainloader SHA-256 (default: the set's).
@@ -99,7 +100,15 @@ sha_from_manifest() {  # manifest, basename
     awk -v f="$2" '$2 == f || $2 == "*" f { print $1; exit }' "$1" || true
 }
 
-IMAGES="${IMAGES:-lv}"
+if [ -z "${IMAGES:-}" ]; then
+    if [ -d "$SCRIPT_DIR/images/lv" ]; then
+        IMAGES=lv
+    else
+        IMAGES=release
+        echo "Note: no images/lv folder, so using smazurov's published release. It supports"
+        echo "      only W25N04KV units until W25N04LV support is released there."
+    fi
+fi
 case "$IMAGES" in
     lv)
         SET_LABEL="the local W25N04LV build"
