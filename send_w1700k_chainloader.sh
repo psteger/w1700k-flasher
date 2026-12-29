@@ -742,6 +742,9 @@ if [ "$TFTP" -eq 1 ]; then
     tftp_up
 fi
 echo "[step 3] Sender stopped. Power-cycle the W1700K now: unplug power, wait 2 seconds, plug it back in."
+echo "         If this router already ran OpenWrt before this install: once the LED turns"
+echo "         red, hold reset until it turns blue. Otherwise it starts the old OpenWrt."
+echo "         On a stock router, do not press anything."
 if [ "$INSTALL" -eq 1 ]; then
     echo "[step 4] The script takes it from here: it waits for the recovery system"
     echo "         (LED blinking blue), checks it, and asks before installing."

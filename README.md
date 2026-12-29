@@ -41,6 +41,9 @@ All three versions follow the same steps with `--install` (`-Install` on Windows
 2. Broadcast the chainloader. You unplug the router, press Enter, and plug it back in.
 3. Serve the recovery image by TFTP. You power-cycle the router once more; it formats its
    storage, fetches the recovery image and starts it.
+   **If the router already runs OpenWrt**, hold reset when the LED turns red and release it
+   when it turns blue. Otherwise it starts the old OpenWrt instead of the recovery system.
+   On a stock router, don't press anything.
 4. Check the router: NAND chip, partitions and memory. Save its vendor partition (Wi-Fi
    calibration, MACs, serial number) to `backups/`. **Keep that backup.**
 5. Ask you to type `yes`, then write the recovery image and OpenWrt, and wait for a reboot.
