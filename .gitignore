@@ -1,7 +1,10 @@
 # Firmware images: downloaded from a release or built locally, never committed.
-images/
+# Exception, for now: images/lv/, the default set.
+images/*
 *.itb
 *.bin
+!images/lv/
+!images/lv/*
 
 # Per-unit data produced at flash time (serials, MACs, factory dumps) — never commit.
 backups/

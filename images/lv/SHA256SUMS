@@ -1,0 +1,4 @@
+36c3c0a444b98de5479deb2db10c4a7ade1b031bdf8e9d5e8ca8223659eef1b3  w1700k-lv-chainloader.multiupgrade.bin
+54ea873bb084b8ad1bf7250a093e34a50bbb56a3d27dd16791fe83e48797e222  openwrt-airoha-an7581-gemtek_w1700k-ubi-chainload-uboot.itb
+8bd51deb1015d60d13b95def0cff20743d42104b39287685c246346afbcdd3a1  openwrt-airoha-an7581-gemtek_w1700k-ubi-initramfs-recovery.itb
+82b38583814890c0edcfe5f07f8de835c25d90a1fdc22f410b9987642abd3e68  openwrt-airoha-an7581-gemtek_w1700k-ubi-squashfs-sysupgrade.itb

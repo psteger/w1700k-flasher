@@ -72,8 +72,13 @@ the install. If you flash the wrong set you can still recover over UART.
 | `release` | W25N04KV | Downloaded from [smazurov/w1700k-boot releases](https://github.com/smazurov/w1700k-boot/releases), SHA-256 pinned in the script. `--install` needs you to supply a `sysupgrade` image. |
 | `lv` | W25N04LV and W25N04KV (installed only on a W25N04LV unit so far) | `images/lv/`. Downloaded, or build your own with `make_lv_images.sh`. Checked against the `SHA256SUMS` beside the images. |
 
-`lv` is the default. If you built your own set, it is in `images/lv/`, and the scripts use
-it as it is. Otherwise they look up the newest `lv-<date>` release of
+> **By default, the scripts use the images in `images/lv/`.** For now that folder is
+> committed to this repo (the 2026-12-21 build, OpenWrt `r0-961cce7`), so a fresh clone has
+> every image it needs. While the folder exists, the scripts do not look for newer images.
+
+`lv` is the default. To use your own build, replace the files in `images/lv/`
+(`make_lv_images.sh` does that). To use the newest published set instead, rename or remove
+the folder: the scripts then look up the newest `lv-<date>` release of
 [this project](https://github.com/psteger/w1700k-flasher/releases) on each run and keep it
 in `images/lv-<date>/`. Files are downloaded only when they are missing or differ from that
 release's `SHA256SUMS`. Offline, the newest set downloaded before is used.
@@ -87,8 +92,8 @@ two files come from different projects and must match.
 To publish a new lv set, create a release tagged `lv-YYYY.MM.DD` with all files from
 `images/lv/`. The scripts need no change.
 
-Firmware images are **not** committed to this repo (see `.gitignore`); they are downloaded
-or built into `images/`.
+Apart from `images/lv/`, firmware images are **not** committed to this repo (see
+`.gitignore`); they are downloaded or built into `images/`.
 
 ## Linux
 

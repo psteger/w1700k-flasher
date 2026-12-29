@@ -1,0 +1,7 @@
+commit=20598d049d7453ade3805bd6cd559f58fbad5f0c
+dirty=yes
+built=2026-12-21T06:22:49Z
+base=4ecb3563096f913c991b8c1027fdc150513bb563
+revision=r0-961cce7
+uboot=U-Boot 2026.07-OpenWrt-r0-961cce7
+kernel=linux-6.18.60
