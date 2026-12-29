@@ -1145,10 +1145,10 @@ On a laptop, connect the charger and keep the lid open.
             }
             if ($serve) { Start-Tftp $recoveryBytes }
             Write-Host "`nPower-cycle the W1700K now: unplug power, wait 2 seconds, plug it back in."
-            if ($serve) {
             Write-Host 'If this router already ran OpenWrt before this install: once the LED turns'
             Write-Host 'red, hold reset until it turns blue. Otherwise it starts the old OpenWrt.'
             Write-Host 'On a stock router, do not press anything.'
+            if ($serve) {
                 if ($Install) { Read-Host "Press Enter once the W1700K is powered back on (the $WaitRecovery wait starts then)" | Out-Null }
                 Complete-AfterTftp
             } else {
