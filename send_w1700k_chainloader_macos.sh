@@ -753,6 +753,9 @@ broadcast
 echo
 echo "Sender finished. Power-cycle the W1700K now: unplug power, wait 2 seconds, plug it back in."
 if [ "$TFTP" -eq 0 ]; then
+echo "If this router already ran OpenWrt before this install: once the LED turns"
+echo "red, hold reset until it turns blue. Otherwise it starts the old OpenWrt."
+echo "On a stock router, do not press anything."
     echo "The chainloader is ready when the LED is blue (about 10 minutes). It then"
     echo "asks $HOST_IP for the recovery image. To serve it, run:"
     echo "  $0 --tftp-only"
